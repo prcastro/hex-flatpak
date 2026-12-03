@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Paulo Castro <p.oliveira.castro@gmail.com>
+Date: Thu, 3 Dec 2026 00:06:58 -0300
+Subject: [PATCH 3/6] local_api: judge Hex's liveness by its instance locks
+ under Flatpak
+
+discovery_is_live required kill(pid, 0) to succeed, but each flatpak run has
+its own PID namespace (Hex is usually pid 2 in each), so `hex status`,
+`hex quit` and every other CLI command run in a second sandbox saw the
+running Hex as dead.
+
+Under Flatpak a published file now counts as live only while another process
+holds local-api.lock (the instance lock Hex takes exclusively; sandboxes
+share it through ~/.var/app), in addition to the existing connection probe.
+A stale local-api.json whose port something else now holds is therefore never
+mistaken for Hex, and its bearer token is not sent there.
+
+ExitWatch, which `hex restart` waits on before starting the successor, cannot
+watch another sandbox's pid either (it could even watch the CLI itself). Under
+Flatpak it waits until both local-api.lock and service.lock can be taken
+shared (probed and released at once), which is what the successor needs.
+---
+ src/local_api/discovery.rs | 60 ++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 57 insertions(+), 3 deletions(-)
+
+diff --git a/src/local_api/discovery.rs b/src/local_api/discovery.rs
+index 8c6f6b7..7d59018 100644
+--- a/src/local_api/discovery.rs
++++ b/src/local_api/discovery.rs
+@@ -451,10 +451,43 @@ pub(super) fn valid_token(token: &str) -> bool {
+             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+ }
+ 
++#[cfg(target_os = "linux")]
++fn instance_is_running(pid: u32) -> bool {
++    if crate::linux::portal::sandboxed() {
++        instance_lock_held("local-api")
++    } else {
++        process_is_alive(pid)
++    }
++}
++
++#[cfg(not(target_os = "linux"))]
++fn instance_is_running(pid: u32) -> bool {
++    process_is_alive(pid)
++}
++
++#[cfg(target_os = "linux")]
++fn instance_lock_held(name: &str) -> bool {
++    use fs2::FileExt;
++
++    let Ok(directory) = crate::app_paths::support_dir() else {
++        return false;
++    };
++    let Ok(file) = fs::File::open(directory.join(format!("{name}.lock"))) else {
++        return false;
++    };
++    match FileExt::try_lock_shared(&file) {
++        Ok(()) => {
++            let _ = FileExt::unlock(&file);
++            false
++        }
++        Err(error) => crate::durable::lock_contended(&error),
++    }
++}
++
+ pub(super) fn discovery_is_live(document: &DiscoveryDocument) -> bool {
+     document.port != 0
+         && document.pid != 0
+-        && process_is_alive(document.pid)
++        && instance_is_running(document.pid)
+         && TcpStream::connect_timeout(
+             &SocketAddr::from(([127, 0, 0, 1], document.port)),
+             LIVE_PROBE_TIMEOUT,
+@@ -540,6 +573,8 @@ pub struct ExitWatch {
+     handle: windows_sys::Win32::Foundation::HANDLE,
+     #[cfg(unix)]
+     pid: u32,
++    #[cfg(target_os = "linux")]
++    by_locks: bool,
+ }
+ 
+ #[cfg(not(target_os = "macos"))]
+@@ -561,7 +596,18 @@ impl ExitWatch {
+         }
+         #[cfg(unix)]
+         {
+-            process_is_alive(pid).then_some(Self { pid })
++            #[cfg(target_os = "linux")]
++            if crate::linux::portal::sandboxed() {
++                return Some(Self {
++                    pid,
++                    by_locks: true,
++                });
++            }
++            process_is_alive(pid).then_some(Self {
++                pid,
++                #[cfg(target_os = "linux")]
++                by_locks: false,
++            })
+         }
+     }
+ 
+@@ -598,7 +644,15 @@ impl ExitWatch {
+         {
+             let started = std::time::Instant::now();
+             loop {
+-                if !process_is_alive(self.pid) {
++                #[cfg(target_os = "linux")]
++                let gone = if self.by_locks {
++                    !instance_lock_held("local-api") && !instance_lock_held("service")
++                } else {
++                    !process_is_alive(self.pid)
++                };
++                #[cfg(not(target_os = "linux"))]
++                let gone = !process_is_alive(self.pid);
++                if gone {
+                     return true;
+                 }
+                 if started.elapsed() >= timeout {

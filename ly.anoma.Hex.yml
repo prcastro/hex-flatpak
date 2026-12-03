@@ -1,0 +1,104 @@
+app-id: ly.anoma.Hex
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: hex
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-run/pipewire-0
+  - --talk-name=org.mpris.MediaPlayer2.*
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.kde.kglobalaccel
+  - --system-talk-name=org.freedesktop.login1
+  - --filesystem=xdg-config/autostart:ro
+  - --env=HEX_DISABLE_UPDATES=1
+
+modules:
+  - name: SPIRV-Headers
+    buildsystem: cmake-ninja
+    builddir: true
+    sources:
+      - type: git
+        url: https://github.com/KhronosGroup/SPIRV-Headers.git
+        tag: vulkan-sdk-1.4.357.0
+        commit: 29981f65241605e08b0ede4cfeb999fe3b723c6a
+    cleanup:
+      - /include
+      - /share/cmake
+      - /lib/cmake
+      - /share/pkgconfig
+      - /lib/pkgconfig
+
+  - name: wl-clipboard
+    buildsystem: meson
+    config-opts:
+      - -Dzshcompletiondir=no
+      - -Dfishcompletiondir=no
+    cleanup:
+      - /share/man
+      - /share/bash-completion
+      - /share/zsh
+      - /share/fish
+    sources:
+      - type: git
+        url: https://github.com/bugaevc/wl-clipboard.git
+        tag: v2.3.0
+        commit: 67a7b937895bceec1ae5ccebb10216f63f70ca1b
+
+  - name: hex
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/hex/cargo
+        CARGO_NET_OFFLINE: 'true'
+        CMAKE_PREFIX_PATH: /app
+        TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF
+        HEX_NO_OPENBLAS: '1'
+    build-commands:
+      - cargo --offline build --release --locked
+      - install -Dm755 target/release/hex /app/bin/hex
+      - |
+        sed -e 's|@HEX_BIN@|hex|g' -e 's|anomaly\.hex|ly.anoma.Hex|g' \
+          packaging/anomaly.hex.desktop > ly.anoma.Hex.desktop
+        install -Dm644 ly.anoma.Hex.desktop /app/share/applications/ly.anoma.Hex.desktop
+      - |
+        for dir in packaging/linux/icons/hicolor/*/; do
+          size=$(basename "$dir")
+          install -Dm644 "$dir/apps/anomaly.hex.png" \
+            "/app/share/icons/hicolor/$size/apps/ly.anoma.Hex.png"
+        done
+      - install -Dm644 resources/linux/tray-symbolic.svg
+          /app/share/icons/hicolor/scalable/apps/ly.anoma.Hex-symbolic.svg
+      - install -Dm644 ly.anoma.Hex.metainfo.xml
+          /app/share/metainfo/ly.anoma.Hex.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/ly.anoma.Hex/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/ly.anoma.Hex/THIRD_PARTY_NOTICES.md
+    sources:
+      - type: git
+        url: https://github.com/anomalyco/hex.git
+        tag: v3.5.2
+        commit: 7ae9c033e251cd197f07d8503b7cc647912ef13a
+      - cargo-sources.json
+      - type: patch
+        path: patches/0001-linux-skip-host-portal-registration-inside-a-Flatpak.patch
+      - type: patch
+        path: patches/0002-linux-read-the-host-s-autostart-directory-under-Flat.patch
+      - type: patch
+        path: patches/0003-local_api-judge-Hex-s-liveness-by-its-instance-locks.patch
+      - type: patch
+        path: patches/0004-build-let-HEX_NO_OPENBLAS-1-skip-the-lopenblas-link-.patch
+      - type: patch
+        path: patches/0005-linux-use-ly.anoma.Hex-as-the-app-id-and-tray-icon-n.patch
+      - type: patch
+        path: patches/0006-linux-quit-when-the-desktop-session-ends-under-Flatp.patch
+      - type: file
+        path: ly.anoma.Hex.metainfo.xml

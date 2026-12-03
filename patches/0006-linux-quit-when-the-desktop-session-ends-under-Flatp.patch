@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Paulo Castro <p.oliveira.castro@gmail.com>
+Date: Thu, 3 Dec 2026 00:06:58 -0300
+Subject: [PATCH 6/6] linux: quit when the desktop session ends under Flatpak
+
+Natively, hex.service (PartOf=graphical-session.target) stops Hex when the
+session ends. A Flatpak has no such unit (supervised() is false) and some
+systems, Bazzite among them, do not kill user processes at logout, so the
+sandboxed Hex survived the compositor: it kept owning the portal shortcuts and
+the single-instance socket (the next login's `hex start` refused with 'Hex is
+running in another desktop session'), and could not paste because its Wayland
+socket mount points at the dead compositor and never reconnects.
+
+When the window's event loop (rune's: it runs windowless too, and the HUD's layer
+surfaces share its one winit Wayland connection)
+fails because the display connection died, quit exactly as `hex quit` does
+(HostHandle::quit: the host drains, the instance socket and the instance and
+local API locks are released, the discovery file is removed, the exit deadline
+is armed). Only under Flatpak; elsewhere the window still fails alone and Hex
+keeps running without it.
+
+The failure is told apart by its text, which rune builds: 'run: the display
+connection failed: <cause>' exists only for an event loop that was running
+(a startup failure such as no display or no GPU is 'event loop: <cause>', and a
+panic or surface error words it differently), and a 'Protocol error' cause is
+the compositor ending one misbehaving client while the session lives, so it
+keeps today's behaviour. The input activity watcher's own Wayland connection
+only logs and needs no change; quitting is idempotent, so a second trigger
+is harmless.
+---
+ src/linux/app.rs | 31 ++++++++++++++++++++++++++++++-
+ 1 file changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/src/linux/app.rs b/src/linux/app.rs
+index 5981a3c..b40e40c 100644
+--- a/src/linux/app.rs
++++ b/src/linux/app.rs
+@@ -571,7 +571,15 @@ fn run_window(
+         Ok(Err(error)) => error,
+         Err(panic) => panic_reason(panic.as_ref()),
+     };
+-    tracing::error!(%failed, "the Hex window failed; Hex keeps running without it");
++    if crate::linux::portal::sandboxed() && display_connection_lost(&failed) {
++        tracing::warn!(
++            %failed,
++            "the desktop session ended (display connection lost); quitting because Hex runs in Flatpak without a session-bound supervisor"
++        );
++        host.quit();
++    } else {
++        tracing::error!(%failed, "the Hex window failed; Hex keeps running without it");
++    }
+     // `hex window show` and `hex status` say so instead of reporting
+     // a window that can no longer open (#979).
+     host.window_failed(failed);
+@@ -580,6 +588,12 @@ fn run_window(
+     }
+ }
+ 
++fn display_connection_lost(failure: &str) -> bool {
++    failure
++        .strip_prefix("run: the display connection failed: ")
++        .is_some_and(|cause| !cause.starts_with("Protocol error"))
++}
++
+ /// A panic's message, when it carries one.
+ fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
+     panic
+@@ -1504,6 +1518,21 @@ mod tests {
+     };
+     use std::sync::atomic::{AtomicU8, AtomicU64};
+ 
++    #[test]
++    fn only_a_lost_display_connection_ends_a_flatpak_hex() {
++        assert!(display_connection_lost(
++            "run: the display connection failed: Connection reset by peer (os error 104)"
++        ));
++        assert!(display_connection_lost(
++            "run: the display connection failed: Broken pipe (os error 32)"
++        ));
++        assert!(!display_connection_lost(
++            "run: the display connection failed: Protocol error 2 on object wl_surface@7"
++        ));
++        assert!(!display_connection_lost("event loop: no display"));
++        assert!(!display_connection_lost("run: Exit Failure: 1"));
++    }
++
+     fn test_host(launch: crate::app_settings::LaunchLoad) -> LinuxDesktopHost {
+         let processing = crate::dictation::modes::ProcessingState::from_settings(&launch.settings);
+         LinuxDesktopHost::new(

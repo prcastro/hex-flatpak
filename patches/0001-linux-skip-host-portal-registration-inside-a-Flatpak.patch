@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Paulo Castro <p.oliveira.castro@gmail.com>
+Date: Thu, 3 Dec 2026 00:06:58 -0300
+Subject: [PATCH 1/6] linux: skip host portal registration inside a Flatpak
+ sandbox
+
+xdg-desktop-portal 1.22 answers org.freedesktop.host.portal.Registry.Register
+from a Flatpak caller with NotAllowed (only DBus.Error.Unknown* was tolerated),
+so every portal client failed to open. A sandboxed app already has its app id
+from Flatpak, and the desktop file is installed in /app/share/applications and
+exported, so Hex neither registers nor writes a launcher entry there.
+---
+ src/linux/portal.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/linux/portal.rs b/src/linux/portal.rs
+index 5b4e02d..b016f18 100644
+--- a/src/linux/portal.rs
++++ b/src/linux/portal.rs
+@@ -136,6 +136,10 @@ fn triggers(shortcuts: Vec<(String, Results)>) -> HashMap<String, Option<String>
+         .collect()
+ }
+ 
++pub(crate) fn sandboxed() -> bool {
++    Path::new("/.flatpak-info").exists()
++}
++
+ /// An unknown method or interface: an older portal without that call.
+ fn unknown(error: &zbus::Error) -> bool {
+     let name = match error {
+@@ -251,6 +255,13 @@ impl PortalBus {
+                 return Ok(None);
+             }
+         }
++        if sandboxed() {
++            bus.registered = true;
++            if stop.load(Ordering::Acquire) {
++                return Err(eyre!("portal registration canceled"));
++            }
++            return Ok(Some(bus));
++        }
+         let written = ensure_desktop_entry()?;
+         // Host apps have no sandbox identity; older portals without the
+         // registry derive one from the systemd unit instead.

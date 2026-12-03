@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ly.anoma.Hex</id>
+  <name>Hex</name>
+  <summary>Local voice dictation</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="ly.anoma">
+    <name>Anomaly</name>
+  </developer>
+  <description>
+    <p>
+      Hex is local voice dictation. Hold a shortcut, speak, and Hex pastes what you said into
+      whatever app you are in.
+    </p>
+    <p>
+      Speech is transcribed on your device. The first run downloads a speech model; after that
+      dictation does not need the network.
+    </p>
+  </description>
+  <launchable type="desktop-id">ly.anoma.Hex.desktop</launchable>
+  <url type="homepage">https://github.com/anomalyco/hex</url>
+  <url type="bugtracker">https://github.com/anomalyco/hex/issues</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <provides>
+    <binary>hex</binary>
+  </provides>
+  <releases>
+    <release version="3.5.2" date="2026-11-26"/>
+  </releases>
+</component>

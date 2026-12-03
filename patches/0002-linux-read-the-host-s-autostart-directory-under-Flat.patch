@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Paulo Castro <p.oliveira.castro@gmail.com>
+Date: Thu, 3 Dec 2026 00:06:58 -0300
+Subject: [PATCH 2/6] linux: read the host's autostart directory under Flatpak
+
+Inside the sandbox XDG_CONFIG_HOME is ~/.var/app/<id>/config, so Launch at
+login looked there, never at the entry the Background portal writes to the
+host's ~/.config/autostart (ly.anoma.Hex.desktop, marked X-XDP-Autostart).
+Read the host directory instead; the manifest maps it in read-only with
+--filesystem=xdg-config/autostart:ro (which maps the host's default config
+directory, hence $HOME/.config). Hex already treats an entry carrying
+X-XDP-Autostart=<app id> as its own.
+
+That directory is read-only, so under Flatpak tidy() has nothing to move or
+refresh and returns early, and set_enabled reports an error naming the
+Background permission when the portal does not apply the request, instead
+of failing to write the file itself.
+---
+ src/linux/login_item.rs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/src/linux/login_item.rs b/src/linux/login_item.rs
+index 62c3bfb..e463aa1 100644
+--- a/src/linux/login_item.rs
++++ b/src/linux/login_item.rs
+@@ -12,6 +12,10 @@ use color_eyre::eyre::{Result, WrapErr, bail, eyre};
+ const MANAGED_MARK: &str = "X-Hex-Managed=true";
+ 
+ fn autostart_dir() -> Result<PathBuf> {
++    if crate::linux::portal::sandboxed() {
++        let home = dirs::home_dir().ok_or_else(|| eyre!("the home directory is unavailable"))?;
++        return Ok(home.join(".config").join("autostart"));
++    }
+     let config = dirs::config_dir().ok_or_else(|| eyre!("the config directory is unavailable"))?;
+     Ok(config.join("autostart"))
+ }
+@@ -26,6 +30,9 @@ fn entry_path() -> Result<PathBuf> {
+ /// the program it starts is gone, as after a downloaded binary moved or a
+ /// package replaced it (#736). A symlink is the user's, whatever it points to.
+ pub fn tidy() -> Result<()> {
++    if crate::linux::portal::sandboxed() {
++        return Ok(());
++    }
+     let directory = autostart_dir()?;
+     move_legacy_entry_in(&directory)?;
+     refresh_in(&directory, &launcher()?)
+@@ -180,6 +187,12 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
+             tracing::warn!(error = format!("{error:#}"), "the Background portal failed")
+         }
+     }
++    if crate::linux::portal::sandboxed() {
++        bail!(
++            "The desktop's Background permission refused Launch at login \
++             (check `flatpak permission-show ly.anoma.Hex`)"
++        );
++    }
+     let existing = read(&path)?;
+     if enabled {
+         write_atomically(&path, &entry(&executable))

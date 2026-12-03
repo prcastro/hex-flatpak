@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Paulo Castro <p.oliveira.castro@gmail.com>
+Date: Thu, 3 Dec 2026 00:06:58 -0300
+Subject: [PATCH 5/6] linux: use ly.anoma.Hex as the app id and tray icon name
+
+The Flatpak is named ly.anoma.Hex. The portal's GlobalShortcuts and
+Background clients, the Wayland app_id and X11 class (rune::set_app_id), the
+autostart entry name and X-XDP-Autostart ownership check, the KDE shortcut
+component, and the hicolor icon name all follow APP_ID, so the constants are
+the only change. The include_bytes! paths keep naming the repo's
+anomaly.hex.png sources.
+---
+ src/linux/icons.rs  | 2 +-
+ src/linux/portal.rs | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/linux/icons.rs b/src/linux/icons.rs
+index d71ed36..3814467 100644
+--- a/src/linux/icons.rs
++++ b/src/linux/icons.rs
+@@ -69,7 +69,7 @@ pub(crate) fn install() -> Result<()> {
+ const MANAGED_MARK: &[u8] = b"X-Hex-Managed=true";
+ 
+ /// The tray's symbolic icon in the user's hicolor theme.
+-pub(crate) const TRAY_ICON: &str = "anomaly.hex-symbolic";
++pub(crate) const TRAY_ICON: &str = "ly.anoma.Hex-symbolic";
+ /// The symbolic mark, its default color in the `<style>` block.
+ const TRAY_SVG: &str = include_str!("../../resources/linux/tray-symbolic.svg");
+ /// The mark's color on a light panel, and its default for the dark one.
+diff --git a/src/linux/portal.rs b/src/linux/portal.rs
+index b016f18..efa15eb 100644
+--- a/src/linux/portal.rs
++++ b/src/linux/portal.rs
+@@ -36,7 +36,7 @@ const SESSION: &str = "org.freedesktop.portal.Session";
+ /// app_id and X11 WM_CLASS. GNOME's shortcuts provider before 51 rejects ids
+ /// that are not reverse-DNS (#579), so this matches the macOS bundle
+ /// identifier.
+-pub(crate) const APP_ID: &str = "anomaly.hex";
++pub(crate) const APP_ID: &str = "ly.anoma.Hex";
+ /// The app id and entry name before #579.
+ const LEGACY_APP_ID: &str = "hex";
+ const LEGACY_ENTRY: &str = "hex.desktop";
